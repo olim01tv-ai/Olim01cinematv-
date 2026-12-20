@@ -1,0 +1,266 @@
+
+package com.olim.loren
+
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.os.Bundle
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
+import android.view.Gravity
+import android.view.View
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import java.util.Locale
+
+class MainActivity : Activity(), TextToSpeech.OnInitListener {
+
+    private var recognizer: SpeechRecognizer? = null
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
+
+    private lateinit var status: TextView
+    private lateinit var result: TextView
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        createInterface()
+        tts = TextToSpeech(this, this)
+
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+            != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(
+                arrayOf(Manifest.permission.RECORD_AUDIO),
+                100
+            )
+        }
+    }
+
+    private fun createInterface() {
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(30, 40, 30, 40)
+            setBackgroundColor(0xFF070B14.toInt())
+        }
+
+        val title = TextView(this).apply {
+            text = "LOREN"
+            textSize = 38f
+            gravity = Gravity.CENTER
+            setTextColor(0xFF65D9FF.toInt())
+        }
+
+        status = TextView(this).apply {
+            text = "LOREN SYSTEM ONLINE"
+            textSize = 16f
+            gravity = Gravity.CENTER
+            setTextColor(0xFFFFFFFF.toInt())
+            setPadding(0, 40, 0, 20)
+        }
+
+        result = TextView(this).apply {
+            text = "Я готова тебя слушать."
+            textSize = 18f
+            gravity = Gravity.CENTER
+            setTextColor(0xFFB8C7D9.toInt())
+            setPadding(0, 20, 0, 30)
+        }
+
+        val button = Button(this).apply {
+            text = "ГОВОРИТЬ С ЛОРЕНОМ"
+            setOnClickListener { listen() }
+        }
+
+        layout.addView(title)
+        layout.addView(status)
+        layout.addView(result)
+        layout.addView(button)
+
+        setContentView(layout)
+    }
+
+    override fun onInit(code: Int) {
+        if (code == TextToSpeech.SUCCESS) {
+            val language = tts?.setLanguage(Locale("ru", "RU"))
+            ttsReady = language != TextToSpeech.LANG_MISSING_DATA &&
+                    language != TextToSpeech.LANG_NOT_SUPPORTED
+
+            if (ttsReady) {
+                tts?.setPitch(0.88f)
+                tts?.setSpeechRate(0.92f)
+                speak("Здравствуйте. Я Лорен.")
+            }
+        }
+    }
+
+    private fun listen() {
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            answer("Распознавание речи недоступно.")
+            return
+        }
+
+        recognizer?.destroy()
+
+        recognizer = if (
+            android.os.Build.VERSION.SDK_INT >= 31 &&
+            SpeechRecognizer.isOnDeviceRecognitionAvailable(this)
+        ) {
+            SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
+        } else {
+            SpeechRecognizer.createSpeechRecognizer(this)
+        }
+
+        recognizer?.setRecognitionListener(
+            object : RecognitionListener {
+
+                override fun onReadyForSpeech(params: Bundle?) {
+                    status.text = "СЛУШАЮ..."
+                }
+
+                override fun onBeginningOfSpeech() {}
+
+                override fun onRmsChanged(value: Float) {}
+
+                override fun onBufferReceived(buffer: ByteArray?) {}
+
+                override fun onEndOfSpeech() {
+                    status.text = "АНАЛИЗИРУЮ..."
+                }
+
+                override fun onError(error: Int) {
+                    status.text = "ПОПРОБУЙ ЕЩЁ РАЗ"
+                }
+
+                override fun onResults(data: Bundle?) {
+                    val words = data?.getStringArrayList(
+                        SpeechRecognizer.RESULTS_RECOGNITION
+                    )
+
+                    val command = words?.firstOrNull()
+                        ?.lowercase(Locale("ru", "RU")) ?: ""
+
+                    result.text = command
+                    processCommand(command)
+                }
+
+                override fun onPartialResults(data: Bundle?) {}
+
+                override fun onEvent(type: Int, params: Bundle?) {}
+            }
+        )
+
+        val intent = Intent(
+            RecognizerIntent.ACTION_RECOGNIZE_SPEECH
+        ).apply {
+            putExtra(
+                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+            )
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+        }
+
+        recognizer?.startListening(intent)
+    }
+
+    private fun processCommand(command: String) {
+
+        when {
+            command.contains("привет") ->
+                answer("Здравствуйте. Я Лорен. Слушаю вас.")
+
+            command.contains("фонар") &&
+                    command.contains("включ") ->
+                flashlight(true)
+
+            command.contains("фонар") &&
+                    command.contains("выключ") ->
+                flashlight(false)
+
+            command.contains("открой telegram") ||
+                    command.contains("открой телеграм") ->
+                openApp("org.telegram.messenger")
+
+            command.contains("открой youtube") ||
+                    command.contains("открой ютуб") ->
+                openApp("com.google.android.youtube")
+
+            command.contains("открой настройки") ->
+                openApp("com.android.settings")
+
+            command.contains("открой tiktok") ->
+                openApp("com.zhiliaoapp.musically")
+
+            else ->
+                answer("Я пока не знаю, как выполнить эту команду.")
+        }
+    }
+
+    private fun flashlight(enabled: Boolean) {
+        try {
+            val manager = getSystemService(CAMERA_SERVICE)
+                    as CameraManager
+
+            val id = manager.cameraIdList.firstOrNull {
+                manager.getCameraCharacteristics(it)
+                    .get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            }
+
+            if (id != null) {
+                manager.setTorchMode(id, enabled)
+                answer(
+                    if (enabled) "Фонарик включён."
+                    else "Фонарик выключен."
+                )
+            } else {
+                answer("Фонарик не найден.")
+            }
+
+        } catch (e: Exception) {
+            answer("Не удалось управлять фонариком.")
+        }
+    }
+
+    private fun openApp(packageName: String) {
+        val intent = packageManager
+            .getLaunchIntentForPackage(packageName)
+
+        if (intent != null) {
+            startActivity(intent)
+            answer("Открываю приложение.")
+        } else {
+            answer("Приложение не найдено.")
+        }
+    }
+
+    private fun answer(message: String) {
+        status.text = message
+        speak(message)
+    }
+
+    private fun speak(message: String) {
+        if (ttsReady) {
+            tts?.speak(
+                message,
+                TextToSpeech.QUEUE_FLUSH,
+                null,
+                "LOREN"
+            )
+        }
+    }
+
+    override fun onDestroy() {
+        recognizer?.destroy()
+        tts?.stop()
+        tts?.shutdown()
+        super.onDestroy()
+    }
+}
